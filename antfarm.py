@@ -1,66 +1,95 @@
-name: 蚂蚁庄园答案推送
-on:
-  workflow_dispatch:
-  schedule:
-    - cron: '0 17 * * *'
-    - cron: '0 19 * * *'
-    - cron: '0 21 * * *'
-    - cron: '0 23 * * *'
-jobs:
-  run-task:
-    runs-on: ubuntu-latest
-    env:
-      TZ: Asia/Shanghai
-    steps:
-      - name: 检出仓库代码
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: true
+import requests
+from bs4 import BeautifulSoup
+import re
+from datetime import datetime
+import os
 
-      - name: 获取北京时间今日日期
-        id: gettoday
-        run: echo "today=$(date +%Y-%m-%d)" >> $GITHUB_OUTPUT
+WEB_URL = "https://www.duotegame.com/mgl/25944.html"
+WEBHOOK = os.getenv("WECOM_WEBHOOK_KEY", "")
+FLAG_FILE = "flag.txt"
 
-      - name: shell层预判断是否已推送
-        id: checkflag
-        run: |
-          if [ -f flag.txt ]; then
-            content=$(cat flag.txt)
-            if [ "$content" = "${{ steps.gettoday.outputs.today }}" ]; then
-              echo "skip=true" >> $GITHUB_OUTPUT
-              echo "✅shell判断今日已推送，跳过全部任务"
-            else
-              echo "skip=false" >> $GITHUB_OUTPUT
-            fi
-          else
-            echo "skip=false" >> $GITHUB_OUTPUT
-          fi
+now = datetime.now()
+today_str = now.strftime("%Y-%m-%d")
+month = now.month
+day = now.day
+md_str = f"{month}月{day}日"
 
-      - name: Setup Python
-        if: steps.checkflag.outputs.skip == 'false'
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
+if os.path.exists(FLAG_FILE):
+    with open(FLAG_FILE, "r", encoding="utf-8") as f:
+        flag_date = f.read().strip()
+    if flag_date == today_str:
+        print(f"✅ 脚本内判断：{today_str} 已推送，直接退出")
+        exit(0)
 
-      - name: Install dependencies
-        if: steps.checkflag.outputs.skip == 'false'
-        run: pip install requests beautifulsoup4
+headers = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Accept-Language": "zh-CN,zh;q=0.9"
+}
 
-      - name: 执行抓取推送脚本
-        if: steps.checkflag.outputs.skip == 'false'
-        env:
-          WECOM_WEBHOOK_KEY: ${{ secrets.WECOM_WEBHOOK_KEY }}
-        run: python antfarm.py
+try:
+    resp = requests.get(WEB_URL, headers=headers, timeout=20)
+    resp.raise_for_status()
+    # 自动识别编码
+    resp.encoding = resp.apparent_encoding
+    html = resp.text
+    # 兜底：如果识别结果还是乱码，尝试 gbk / gb2312
+    if "�" in html:
+        try:
+            html = resp.content.decode("gbk")
+        except Exception:
+            html = resp.content.decode("gb2312")
+except Exception as e:
+    print(f"❌ 请求网页失败：{e}")
+    exit(1)
 
-      - name: git回写flag.txt到仓库
-        if: steps.checkflag.outputs.skip == 'false'
-        run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add flag.txt
-          if git diff --cached --quiet; then
-            echo "ℹ️ flag.txt无变更，跳过提交"
-          else
-            git commit -m "auto mark pushed ${{ steps.gettoday.outputs.today }}"
-            git push || { echo "⚠️git push失败，flag未回写仓库，下一轮会再次执行"; exit 0; }
-          fi
+soup = BeautifulSoup(html, "html.parser")
+raw_text = soup.get_text()
+
+pat = re.compile(
+    r"(\d{1,2}月\d{1,2}日)：(.*?)答案\s*：\s*(.*?)解析\s*：\s*(.*?)(?=\d{1,2}月\d{1,2}日|$)",
+    re.DOTALL
+)
+all_items = pat.findall(raw_text)
+print(f"DEBUG：页面一共匹配到 {len(all_items)} 组问答")
+
+today_list = [item for item in all_items if item[0] == md_str]
+if len(today_list) < 2:
+    print(f"⚠️ 未获取到【{md_str}】的2道题目，实际抓到:{len(today_list)}条，等待下一轮定时重试")
+    exit(1)
+
+_, q1, a1, exp1 = today_list[0]
+_, q2, a2, exp2 = today_list[1]
+
+q1 = q1.strip()
+a1 = a1.strip()
+exp1 = exp1.strip()
+q2 = q2.strip()
+a2 = a2.strip()
+exp2 = exp2.strip()
+
+msg = (
+    f"【蚂蚁庄园 {today_str}】\n"
+    f"① {q1}\n答案：{a1}\n解析：{exp1}\n\n"
+    f"② {q2}\n答案：{a2}\n解析：{exp2}"
+)
+print("=====待推送消息=====")
+print(msg)
+
+if not WEBHOOK:
+    print("❌ 环境变量 WECOM_WEBHOOK_KEY 未设置")
+    exit(1)
+
+try:
+    r = requests.post(
+        f"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key={WEBHOOK}",
+        json={"msgtype": "text", "text": {"content": msg}},
+        timeout=15
+    )
+    print(f"企业微信返回：{r.json()}")
+except Exception as e:
+    print(f"❌企业微信推送异常:{e}")
+    exit(1)
+
+with open(FLAG_FILE, "w", encoding="utf-8") as f:
+    f.write(today_str)
+print("✅本地flag.txt写入完成，记录今日已推送")
