@@ -8,14 +8,13 @@ WEB_URL = "https://www.duotegame.com/mgl/25944.html"
 WEBHOOK = os.getenv("WECOM_WEBHOOK_KEY", "")
 FLAG_FILE = "flag.txt"
 
-# 北京时间
 now = datetime.now()
 today_str = now.strftime("%Y-%m-%d")
 month = now.month
 day = now.day
 md_str = f"{month}月{day}日"
 
-# 先判断是否已经推送
+# 防重复判断
 if os.path.exists(FLAG_FILE):
     with open(FLAG_FILE, "r", encoding="utf-8") as f:
         flag_date = f.read().strip()
@@ -36,9 +35,13 @@ except Exception as e:
 soup = BeautifulSoup(resp.text, "html.parser")
 raw_text = soup.get_text()
 
-# 正则：匹配 12月9日：题目 答案：xxx 解析：xxx
-pattern = re.compile(r"(\d{1,2}月\d{1,2}日)：(.*?)答案：(.*?)解析：(.*?)(?=\d{1,2}月\d{1,2}日|$)", re.S)
+# 宽松正则，允许中间任意空白
+pattern = re.compile(
+    r"(\d{1,2}月\d{1,2}日)\s*：\s*(.*?)答案\s*：\s*(.*?)解析\s*：\s*(.*?)(?=\d{1,2}月\d{1,2}日|$)",
+    re.S
+)
 items = pattern.findall(raw_text)
+print("DEBUG 全部匹配项：", items)
 
 today_items = [x for x in items if x[0] == md_str]
 if len(today_items) < 2:
@@ -64,7 +67,7 @@ if WEBHOOK:
         print(f"❌ 推送接口异常：{e}")
         exit(1)
 
-# 推送成功才写入标记
+# 推送成功才写标记
 with open(FLAG_FILE, "w", encoding="utf-8") as f:
     f.write(today_str)
 print("flag.txt 本地写入完成")
