@@ -14,7 +14,6 @@ month = now.month
 day = now.day
 md_str = f"{month}月{day}日"
 
-# 防重复判断
 if os.path.exists(FLAG_FILE):
     with open(FLAG_FILE, "r", encoding="utf-8") as f:
         flag_date = f.read().strip()
@@ -23,33 +22,64 @@ if os.path.exists(FLAG_FILE):
         exit(0)
 
 headers = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Referer": "https://www.duotegame.com/"
 }
 try:
-    resp = requests.get(WEB_URL, headers=headers, timeout=15)
+    resp = requests.get(WEB_URL, headers=headers, timeout=20, allow_redirects=True)
     resp.raise_for_status()
+    print("HTTP 状态码：", resp.status_code)
+    print("最终跳转地址：", resp.url)
 except Exception as e:
     print(f"❌ 网页请求失败：{e}")
     exit(1)
 
 soup = BeautifulSoup(resp.text, "html.parser")
 raw_text = soup.get_text()
+# 打印全部文本，用来确认拿到的内容
+print("===== FULL TEXT DEBUG =====")
+print(raw_text)
 
-# 宽松正则，允许中间任意空白
-pattern = re.compile(
-    r"(\d{1,2}月\d{1,2}日)\s*：\s*(.*?)答案\s*：\s*(.*?)解析\s*：\s*(.*?)(?=\d{1,2}月\d{1,2}日|$)",
-    re.S
-)
-items = pattern.findall(raw_text)
-print("DEBUG 全部匹配项：", items)
+# 先收集所有日期块
+date_pattern = re.compile(r"(\d{1,2}月\d{1,2}日)：")
+all_date_pos = []
+for m in date_pattern.finditer(raw_text):
+    all_date_pos.append((m.group(1), m.start()))
 
-today_items = [x for x in items if x[0] == md_str]
-if len(today_items) < 2:
-    print(f"⚠️ 没有找到 {md_str} 的两条题目，当前抓到数量：{len(today_items)}")
+# 按日期分割段落
+blocks = []
+for i in range(len(all_date_pos)):
+    d, pos = all_date_pos[i]
+    if i + 1 < len(all_date_pos):
+        next_pos = all_date_pos[i+1][1]
+        block = raw_text[pos:next_pos]
+    else:
+        block = raw_text[pos:]
+    blocks.append((d, block.strip()))
+
+today_blocks = [b for d, b in blocks if d == md_str]
+if len(today_blocks) < 2:
+    print(f"⚠️ 没有找到 {md_str} 的两条，今日块数量：{len(today_blocks)}")
     exit(1)
 
-q1, a1, exp1 = today_items[0][1].strip(), today_items[0][2].strip(), today_items[0][3].strip()
-q2, a2, exp2 = today_items[1][1].strip(), today_items[1][2].strip(), today_items[1][3].strip()
+# 分别提取两条
+def parse_block(text):
+    q = ""
+    a = ""
+    exp = ""
+    m_q = re.search(r"：(.*?)答案\s*：", text, re.S)
+    m_a = re.search(r"答案\s*：(.*?)解析\s*：", text, re.S)
+    m_exp = re.search(r"解析\s*：(.*)", text, re.S)
+    if m_q:
+        q = m_q.group(1).strip()
+    if m_a:
+        a = m_a.group(1).strip()
+    if m_exp:
+        exp = m_exp.group(1).strip()
+    return q, a, exp
+
+q1, a1, exp1 = parse_block(today_blocks[0])
+q2, a2, exp2 = parse_block(today_blocks[1])
 
 content = (
     f"【蚂蚁庄园 {today_str}】\n"
@@ -64,10 +94,9 @@ if WEBHOOK:
         r = requests.post(WEBHOOK, json=payload, timeout=10)
         print("推送返回：", r.json())
     except Exception as e:
-        print(f"❌ 推送接口异常：{e}")
+        print(f"❌ 推送异常：{e}")
         exit(1)
 
-# 推送成功才写标记
 with open(FLAG_FILE, "w", encoding="utf-8") as f:
     f.write(today_str)
-print("flag.txt 本地写入完成")
+print("flag.txt 写入完成")
