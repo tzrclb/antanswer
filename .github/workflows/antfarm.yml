@@ -1,0 +1,68 @@
+name: 蚂蚁庄园答案推送
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 17 * * *'
+    - cron: '0 19 * * *'
+    - cron: '0 21 * * *'
+    - cron: '0 23 * * *'
+jobs:
+  run-task:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: 获取今日日期（北京时间）
+        id: gettoday
+        run: echo "today=$(date +%Y-%m-%d)" >> $GITHUB_OUTPUT
+
+      - name: 检查是否已经推送过
+        id: checkflag
+        run: |
+          if [ -f flag.txt ]; then
+            content=$(cat flag.txt)
+            if [ "$content" = "${{ steps.gettoday.outputs.today }}" ]; then
+              echo "skip=true" >> $GITHUB_OUTPUT
+              echo "✅ 今日已推送，跳过执行"
+            else
+              echo "skip=false" >> $GITHUB_OUTPUT
+              echo "🔍 标记日期不一致，继续执行"
+            fi
+          else
+            echo "skip=false" >> $GITHUB_OUTPUT
+            echo "🔍 flag.txt 不存在，继续执行"
+          fi
+
+      - name: 设置 Python
+        if: steps.checkflag.outputs.skip == 'false'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装依赖
+        if: steps.checkflag.outputs.skip == 'false'
+        run: pip install requests beautifulsoup4
+
+      - name: 运行脚本
+        if: steps.checkflag.outputs.skip == 'false'
+        env:
+          WECOM_WEBHOOK_KEY: ${{ secrets.WECOM_WEBHOOK_KEY }}
+        run: python antfarm.py
+
+      - name: 回写标记并推送
+        if: steps.checkflag.outputs.skip == 'false'
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add flag.txt
+          if git diff --cached --quiet; then
+            echo "ℹ️ flag.txt 无变化，不提交"
+          else
+            git commit -m "mark pushed ${{ steps.gettoday.outputs.today }}"
+            git push || { echo "❌ git push 失败！权限/分支保护问题"; exit 1; }
+          fi
