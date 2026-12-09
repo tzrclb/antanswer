@@ -29,10 +29,8 @@ headers = {
 try:
     resp = requests.get(WEB_URL, headers=headers, timeout=20)
     resp.raise_for_status()
-    # 自动识别编码
     resp.encoding = resp.apparent_encoding
     html = resp.text
-    # 兜底：如果识别结果还是乱码，尝试 gbk / gb2312
     if "�" in html:
         try:
             html = resp.content.decode("gbk")
@@ -59,7 +57,6 @@ if len(today_list) < 2:
 
 _, q1, a1, exp1 = today_list[0]
 _, q2, a2, exp2 = today_list[1]
-
 q1 = q1.strip()
 a1 = a1.strip()
 exp1 = exp1.strip()
@@ -67,11 +64,18 @@ q2 = q2.strip()
 a2 = a2.strip()
 exp2 = exp2.strip()
 
+# 美化后的消息
 msg = (
-    f"【蚂蚁庄园 {today_str}】\n"
-    f"① {q1}\n答案：{a1}\n解析：{exp1}\n\n"
-    f"② {q2}\n答案：{a2}\n解析：{exp2}"
+    f"🐜【蚂蚁庄园 · {today_str}】\n"
+    f"────────────────\n"
+    f"❓ 题目①：{q1}\n"
+    f"✅ 答案：{a1}\n"
+    f"💡 解析：{exp1}\n\n"
+    f"❓ 题目②：{q2}\n"
+    f"✅ 答案：{a2}\n"
+    f"💡 解析：{exp2}"
 )
+
 print("=====待推送消息=====")
 print(msg)
 
