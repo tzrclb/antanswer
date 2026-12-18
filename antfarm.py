@@ -66,7 +66,7 @@ exp2 = exp2.strip()
 
 # 美化后的消息
 msg = (
-    f"🐜【蚂蚁庄园 · {today_str}】\n"
+    f"🐜【蚂蚁庄园tzrclb · {today_str}】\n"
     f"────────────────\n"
     f"❓ 题目①：{q1}\n"
     f"✅ 答案：{a1}\n"
